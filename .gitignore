@@ -2,4 +2,5 @@
 venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/
+.pytest_cache/cookies.txt
+admin_cookies.txt
