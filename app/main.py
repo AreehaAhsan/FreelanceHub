@@ -7,7 +7,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 
-from app.routers import auth, admin, system
+from app.routers import auth, admin, system, freelancers, skills, jobs, proposals, contracts, payments, reviews
 
 app = FastAPI(
     title="FreelanceHub API",
@@ -33,8 +33,13 @@ async def validation_exception_handler(
 app.include_router(auth.router, prefix="/api/v1")
 app.include_router(admin.router, prefix="/api/v1")
 app.include_router(system.router, prefix="/api/v1")
-
-
+app.include_router(freelancers.router, prefix="/api/v1")
+app.include_router(skills.router, prefix="/api/v1")
+app.include_router(jobs.router, prefix="/api/v1")
+app.include_router(proposals.router, prefix="/api/v1")
+app.include_router(contracts.router, prefix="/api/v1")
+app.include_router(payments.router, prefix="/api/v1")
+app.include_router(reviews.router, prefix="/api/v1")
 @app.get("/")
 def root():
     return {
