@@ -49,10 +49,12 @@ def create_payment(
             detail="Only the job owner can create payment records"
         )
 
-    if contract.contract_status != "Active":
+    # Payments are allowed for Active and Completed contracts.
+    # Cancelled contracts cannot receive payment records.
+    if contract.contract_status not in ["Active", "Completed"]:
         raise HTTPException(
             status_code=400,
-            detail="Payments can only be recorded for active contracts"
+            detail="Payments can only be recorded for active or completed contracts"
         )
 
     payment = models.Payment(
@@ -126,4 +128,3 @@ def get_payment(
         )
 
     return payment
-

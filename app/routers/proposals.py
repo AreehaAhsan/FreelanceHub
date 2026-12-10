@@ -1,4 +1,6 @@
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
@@ -24,15 +26,16 @@ def create_proposal(
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    # Freelancer must have a profile
     profile = db.query(models.FreelancerProfile).filter(
         models.FreelancerProfile.freelancer_id == current_user.user_id
     ).first()
 
     if not profile:
-        raise HTTPException(status_code=404, detail="Freelancer profile not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Freelancer profile not found"
+        )
 
-    # Check that the job exists
     job = db.query(models.Job).filter(
         models.Job.job_id == proposal_data.job_id
     ).first()
@@ -40,22 +43,28 @@ def create_proposal(
     if not job:
         raise HTTPException(status_code=404, detail="Job not found")
 
-    # Only open jobs can receive proposals
     if job.job_status != "Open":
-        raise HTTPException(status_code=400, detail="This job is not open for proposals")
+        raise HTTPException(
+            status_code=400,
+            detail="This job is not open for proposals"
+        )
 
-    # A client cannot apply to their own job
     if job.client_id == current_user.user_id:
-        raise HTTPException(status_code=400, detail="You cannot apply to your own job")
+        raise HTTPException(
+            status_code=400,
+            detail="You cannot apply to your own job"
+        )
 
-    # Prevent duplicate proposals
     existing = db.query(models.Proposal).filter(
         models.Proposal.job_id == proposal_data.job_id,
         models.Proposal.freelancer_id == current_user.user_id
     ).first()
 
     if existing:
-        raise HTTPException(status_code=400, detail="You have already applied to this job")
+        raise HTTPException(
+            status_code=400,
+            detail="You have already applied to this job"
+        )
 
     new_proposal = models.Proposal(
         job_id=proposal_data.job_id,
@@ -97,46 +106,110 @@ def get_received_proposals(
     ).order_by(models.Proposal.submitted_at.desc()).all()
 
 
-# 4. ACCEPT A PROPOSAL
+# 4. ACCEPT A PROPOSAL AND AUTOMATICALLY CREATE CONTRACT
 @router.patch("/{proposal_id}/accept", response_model=ProposalResponse)
 def accept_proposal(
     proposal_id: int,
     current_user: models.User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    proposal = db.query(models.Proposal).filter(
-        models.Proposal.proposal_id == proposal_id
-    ).first()
+    try:
+        proposal = db.query(models.Proposal).filter(
+            models.Proposal.proposal_id == proposal_id
+        ).first()
 
-    if not proposal:
-        raise HTTPException(status_code=404, detail="Proposal not found")
+        if not proposal:
+            raise HTTPException(
+                status_code=404,
+                detail="Proposal not found"
+            )
 
-    job = db.query(models.Job).filter(
-        models.Job.job_id == proposal.job_id
-    ).first()
+        # Lock the job to prevent simultaneous acceptances.
+        job = db.query(models.Job).filter(
+            models.Job.job_id == proposal.job_id
+        ).with_for_update().first()
 
-    if job.client_id != current_user.user_id:
-        raise HTTPException(status_code=403, detail="You can only accept proposals for your own jobs")
+        if not job:
+            raise HTTPException(
+                status_code=404,
+                detail="Job not found"
+            )
 
-    if proposal.proposal_status != "Pending":
-        raise HTTPException(status_code=400, detail="Proposal is not pending")
+        if job.client_id != current_user.user_id:
+            raise HTTPException(
+                status_code=403,
+                detail="You can only accept proposals for your own jobs"
+            )
 
-    proposal.proposal_status = "Accepted"
+        if proposal.proposal_status != "Pending":
+            raise HTTPException(
+                status_code=400,
+                detail="Proposal is not pending"
+            )
 
-    # Reject other pending proposals for the same job
-    db.query(models.Proposal).filter(
-        models.Proposal.job_id == proposal.job_id,
-        models.Proposal.proposal_id != proposal.proposal_id,
-        models.Proposal.proposal_status == "Pending"
-    ).update(
-        {"proposal_status": "Rejected"},
-        synchronize_session=False
-    )
+        # Prevent a second accepted proposal.
+        existing_accepted = db.query(models.Proposal).filter(
+            models.Proposal.job_id == proposal.job_id,
+            models.Proposal.proposal_status == "Accepted",
+            models.Proposal.proposal_id != proposal.proposal_id
+        ).first()
 
-    db.commit()
-    db.refresh(proposal)
+        if existing_accepted:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    "Job already has an accepted proposal "
+                    f"(Proposal #{existing_accepted.proposal_id})"
+                )
+            )
 
-    return proposal
+        # Prevent duplicate contracts.
+        existing_contract = db.query(models.Contract).filter(
+            models.Contract.proposal_id == proposal.proposal_id
+        ).first()
+
+        if existing_contract:
+            raise HTTPException(
+                status_code=409,
+                detail="A contract already exists for this proposal"
+            )
+
+        # Accept the selected proposal.
+        proposal.proposal_status = "Accepted"
+
+        # Reject other pending proposals for this job.
+        db.query(models.Proposal).filter(
+            models.Proposal.job_id == proposal.job_id,
+            models.Proposal.proposal_id != proposal.proposal_id,
+            models.Proposal.proposal_status == "Pending"
+        ).update(
+            {"proposal_status": "Rejected"},
+            synchronize_session=False
+        )
+
+        # Automatically create the contract.
+        contract = models.Contract(
+            proposal_id=proposal.proposal_id,
+            start_date=date.today(),
+            agreed_amount=proposal.proposed_amount,
+            contract_status="Active"
+        )
+
+        db.add(contract)
+
+        # Save proposal status and contract together.
+        db.commit()
+        db.refresh(proposal)
+
+        return proposal
+
+    except HTTPException:
+        db.rollback()
+        raise
+
+    except Exception:
+        db.rollback()
+        raise
 
 
 # 5. REJECT A PROPOSAL
@@ -151,19 +224,35 @@ def reject_proposal(
     ).first()
 
     if not proposal:
-        raise HTTPException(status_code=404, detail="Proposal not found")
+        raise HTTPException(
+            status_code=404,
+            detail="Proposal not found"
+        )
 
     job = db.query(models.Job).filter(
         models.Job.job_id == proposal.job_id
     ).first()
 
+    if not job:
+        raise HTTPException(
+            status_code=404,
+            detail="Job not found"
+        )
+
     if job.client_id != current_user.user_id:
-        raise HTTPException(status_code=403, detail="You can only reject proposals for your own jobs")
+        raise HTTPException(
+            status_code=403,
+            detail="You can only reject proposals for your own jobs"
+        )
 
     if proposal.proposal_status != "Pending":
-        raise HTTPException(status_code=400, detail="Proposal is not pending")
+        raise HTTPException(
+            status_code=400,
+            detail="Proposal is not pending"
+        )
 
     proposal.proposal_status = "Rejected"
+
     db.commit()
     db.refresh(proposal)
 

@@ -32,20 +32,14 @@ def create_contract(
     ).first()
 
     if not proposal:
-        raise HTTPException(
-            status_code=404,
-            detail="Proposal not found"
-        )
+        raise HTTPException(status_code=404, detail="Proposal not found")
 
     job = db.query(models.Job).filter(
         models.Job.job_id == proposal.job_id
     ).first()
 
     if not job:
-        raise HTTPException(
-            status_code=404,
-            detail="Job not found"
-        )
+        raise HTTPException(status_code=404, detail="Job not found")
 
     if job.client_id != current_user.user_id:
         raise HTTPException(
@@ -165,6 +159,22 @@ def update_contract_status(
         raise HTTPException(
             status_code=404,
             detail="Contract not found or you are not the job owner"
+        )
+
+    # Only Active contracts can change status.
+    if contract.contract_status in ["Completed", "Cancelled"]:
+        raise HTTPException(
+            status_code=409,
+            detail=f"This contract is already {contract.contract_status} and cannot be changed"
+        )
+
+    # Validate requested status.
+    allowed_statuses = ["Active", "Completed", "Cancelled"]
+
+    if status_data.contract_status not in allowed_statuses:
+        raise HTTPException(
+            status_code=400,
+            detail="Invalid contract status"
         )
 
     contract.contract_status = status_data.contract_status

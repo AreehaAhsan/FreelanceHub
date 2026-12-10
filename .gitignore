@@ -1,6 +1,26 @@
+
+# Environment and secrets
 .env
+.env.*
+!.env.example
+
+# Python
 venv/
 __pycache__/
 *.py[cod]
-.pytest_cache/cookies.txt
+.pytest_cache/
+
+# Node / Vue
+node_modules/
+dist/
+.vite/
+
+# Editors and operating systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Cookies and local credentials
+cookies.txt
 admin_cookies.txt
