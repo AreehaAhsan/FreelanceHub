@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 const route = useRoute()
 const router = useRouter()
 
-const API = 'http://localhost:8000/api/v1'
+const API = '/api/v1'
 
 const job = ref(null)
 const loading = ref(true)
